@@ -1,4 +1,4 @@
-#pragma once
+п»ї#pragma once
 
 #include <cmath>
 #include <functional>
@@ -21,7 +21,11 @@ private: std::unordered_map<std::string, int> prior = {
     {"~",    4},
     {"lg",   4},
     {"ln",   4},
-    {"sqrt", 4}
+    {"sqrt", 4},
+    {"sin",  4},
+    {"cos",  4},
+    {"tg",   4},
+    {"ctg",  4}
     };
 
 private: enum class OpCode {
@@ -29,7 +33,7 @@ private: enum class OpCode {
     PUSH_T,
     ADD, SUB, MUL, DIV, POW,
     NEG,
-    LG, LN, SQRT
+    LG, LN, SQRT, SIN, COS, TG, CTG
 };
 
 private: struct Instruction {
@@ -37,8 +41,10 @@ private: struct Instruction {
     double val = 0.0;
 };
 
+// РџСЂРё РїРѕСЏРІР»РµРЅРёРё РїРѕРґРґРµСЂР¶РєРё РЅРѕРІС‹С… С„СѓРЅРєС†РёР№ РѕР±РЅРѕРІР»СЏС‚СЊ СЌС‚РѕС‚ РјРµС‚РѕРґ
 private: bool isFunction(const std::string & token) {
-        return token == "lg" || token == "ln" || token == "sqrt";
+        return token == "lg" || token == "ln" || token == "sqrt"
+            || token == "sin" || token == "cos" || token == "tg" || token == "ctg";
     }
 
 private: bool isPushesOut(const std::string& ejector, const std::string& ejected) {
@@ -49,6 +55,7 @@ private: bool isPushesOut(const std::string& ejector, const std::string& ejected
         return prior[ejector] <= prior[ejected];
     }
 
+// Р§РёСЃР»Р° РІ СЌРєСЃРїРѕРЅРµРЅС†РёР°Р»СЊРЅРѕР№ С„РѕСЂРјРµ: 1e-3, 1.5E+2, 2e3 (РІС…РѕРґ СѓР¶Рµ РїСЂРёРІРµРґС‘РЅ Рє РЅРёР¶РЅРµРјСѓ СЂРµРіРёСЃС‚СЂСѓ)
 private: std::string readNumber(int& i, const std::string& input) {
         std::string val;
         bool hasDot = false;
@@ -57,7 +64,7 @@ private: std::string readNumber(int& i, const std::string& input) {
         while (i < input.length() && (isdigit(static_cast<unsigned char>(input[i])) || input[i] == '.')) {
             if (input[i] == '.') {
                 if (hasDot) {
-                    throw std::invalid_argument("Некорректное число (несколько точек): " + val + ".");
+                    throw std::invalid_argument("РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ С‡РёСЃР»Рѕ (РЅРµСЃРєРѕР»СЊРєРѕ С‚РѕС‡РµРє): " + val + ".");
                 }
                 hasDot = true;
             }
@@ -67,15 +74,37 @@ private: std::string readNumber(int& i, const std::string& input) {
             val += input[i];
             i++;
         }
+
+        // Р­РєСЃРїРѕРЅРµРЅС†РёР°Р»СЊРЅР°СЏ С„РѕСЂРјР°: 'e' + РЅРµРѕР±СЏР·Р°С‚РµР»СЊРЅС‹Р№ Р·РЅР°Рє + С…РѕС‚СЏ Р±С‹ РѕРґРЅР° С†РёС„СЂР°.
+        // "1e" Р±РµР· С†РёС„СЂ РѕСЃС‚Р°РЅР°РІР»РёРІР°РµС‚СЃСЏ РїРµСЂРµРґ 'e' вЂ” РґР°Р»СЊС€Рµ 'e' СЃС‚Р°РЅРµС‚ РєРѕРЅСЃС‚Р°РЅС‚РѕР№
+        // Рё РІС‹Р·РѕРІРµС‚ РїРѕРЅСЏС‚РЅСѓСЋ РѕС€РёР±РєСѓ "РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ РєРѕРЅСЃС‚Р°РЅС‚РѕР№".
+        if (i < input.length() && input[i] == 'e') {
+            int j = i + 1;
+            if (j < input.length() && (input[j] == '+' || input[j] == '-')) {
+                ++j;
+            }
+            bool expDigits = false;
+            while (j < input.length() && isdigit(static_cast<unsigned char>(input[j]))) {
+                expDigits = true;
+                ++j;
+            }
+            if (expDigits) {
+                for (; i < j; ++i) {
+                    val += input[i];
+                }
+            }
+        }
+
         i--;
 
         if (!hasDigit) {
-            throw std::invalid_argument("Некорректное число: одинокая точка");
+            throw std::invalid_argument("РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ С‡РёСЃР»Рѕ: РѕРґРёРЅРѕРєР°СЏ С‚РѕС‡РєР°");
         }
 
         return val;
-    }
+}
 
+// РћР±РЅРѕРІРёС‚СЊ РїСЂРё РґРѕР±Р°РІР»РµРЅРёРё РјР°С‚. РєРѕРЅСЃС‚Р°РЅС‚
 public: std::vector<std::string> shuntingYard(std::string input) {
         transform(input.begin(), input.end(), input.begin(), [](unsigned char c) {
             return tolower(c);
@@ -83,7 +112,7 @@ public: std::vector<std::string> shuntingYard(std::string input) {
 
         std::vector<std::string> output;
         std::vector<std::string> stack;
-        bool isUnar = true; // true = ожидаем операнд (число, t, функцию, '(', унарный знак)
+        bool isUnar = true; // true = РѕР¶РёРґР°РµРј РѕРїРµСЂР°РЅРґ (С‡РёСЃР»Рѕ (РІ Р±СѓРґСѓС‰РµРј - РјР°С‚. РєРѕРЅСЃС‚Р°РЅС‚С‹) , t, С„СѓРЅРєС†РёСЋ, '(', СѓРЅР°СЂРЅС‹Р№ Р·РЅР°Рє)
 
         for (int i = 0; i < input.length(); i++) {
             if (isspace(static_cast<unsigned char>(input[i]))) {
@@ -92,29 +121,28 @@ public: std::vector<std::string> shuntingYard(std::string input) {
 
             if (isdigit(static_cast<unsigned char>(input[i])) || input[i] == '.') {
                 if (!isUnar) {
-                    throw std::invalid_argument("Пропущен оператор перед числом");
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ С‡РёСЃР»РѕРј");
                 }
                 output.push_back(readNumber(i, input));
                 isUnar = false;
             }
-            else if (input[i] == 't') {
+            else if (input[i] == 't' && (i + 1 >= input.length() || input[i + 1] != 'g')) {
                 if (!isUnar) {
-                    throw std::invalid_argument("Пропущен оператор перед переменной t");
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ РїРµСЂРµРјРµРЅРЅРѕР№ t");
                 }
                 output.push_back("t");
                 isUnar = false;
             }
             else if (input[i] == '(') {
                 if (!isUnar) {
-                    throw std::invalid_argument("Пропущен оператор перед '('");
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ '('");
                 }
                 stack.push_back("(");
                 isUnar = true;
             }
             else if (input[i] == ')') {
                 if (isUnar) {
-                    // Поймает "()" и "(2 + )"
-                    throw std::invalid_argument("Пустые скобки или оператор перед ')'");
+                    throw std::invalid_argument("РџСѓСЃС‚С‹Рµ СЃРєРѕР±РєРё РёР»Рё РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ ')'");
                 }
 
                 bool foundedOpenBracket = false;
@@ -129,7 +157,7 @@ public: std::vector<std::string> shuntingYard(std::string input) {
                 }
 
                 if (!foundedOpenBracket) {
-                    throw std::invalid_argument("Пропущена открывающая скобка");
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅР° РѕС‚РєСЂС‹РІР°СЋС‰Р°СЏ СЃРєРѕР±РєР°");
                 }
 
                 if (!stack.empty() && isFunction(stack.back())) {
@@ -139,6 +167,23 @@ public: std::vector<std::string> shuntingYard(std::string input) {
 
                 isUnar = false;
             }
+            else if (input.substr(i, 2) == "pi") {
+                // РљРѕРЅСЃС‚Р°РЅС‚Р° pi РІРµРґС‘С‚ СЃРµР±СЏ РєР°Рє С‡РёСЃР»Рѕ
+                if (!isUnar) {
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ РєРѕРЅСЃС‚Р°РЅС‚РѕР№ pi");
+                }
+                output.push_back("pi");
+                isUnar = false;
+                i += 1;
+            }
+            else if (input[i] == 'e') {
+                // РљРѕРЅСЃС‚Р°РЅС‚Р° e (С‡РёСЃР»Рѕ Р­Р№Р»РµСЂР°) РІРµРґС‘С‚ СЃРµР±СЏ РєР°Рє С‡РёСЃР»Рѕ
+                if (!isUnar) {
+                    throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ РєРѕРЅСЃС‚Р°РЅС‚РѕР№ e");
+                }
+                output.push_back("e");
+                isUnar = false;
+            }
             else {
                 std::string val;
 
@@ -146,7 +191,6 @@ public: std::vector<std::string> shuntingYard(std::string input) {
                     if (input[i] == '-') {
                         stack.push_back("~");
                     }
-                    // Если унарный '+', просто игнорируем его (например, "+5" -> "5")
                     isUnar = true;
                     continue;
                 }
@@ -162,33 +206,48 @@ public: std::vector<std::string> shuntingYard(std::string input) {
                     val = "sqrt";
                     i += 3;
                 }
+                else if (input.substr(i, 3) == "sin") {
+                    val = "sin";
+                    i += 2;
+                }
+                else if (input.substr(i, 3) == "cos") {
+                    val = "cos";
+                    i += 2;
+                }
+                else if (input.substr(i, 3) == "ctg") {
+                    val = "ctg";
+                    i += 2;
+                }
+                else if (input.substr(i, 2) == "tg") {
+                    val = "tg";
+                    i += 1;
+                }
                 else {
                     val = std::string(1, input[i]);
                 }
 
                 if (prior.find(val) == prior.end()) {
-                    throw std::invalid_argument("Неизвестный оператор или символ: " + val);
+                    throw std::invalid_argument("РќРµРёР·РІРµСЃС‚РЅС‹Р№ РѕРїРµСЂР°С‚РѕСЂ РёР»Рё СЃРёРјРІРѕР»: " + val);
                 }
 
                 if (isFunction(val)) {
                     if (!isUnar) {
-                        throw std::invalid_argument("Пропущен оператор перед функцией: " + val);
+                        throw std::invalid_argument("РџСЂРѕРїСѓС‰РµРЅ РѕРїРµСЂР°С‚РѕСЂ РїРµСЂРµРґ С„СѓРЅРєС†РёРµР№: " + val);
                     }
-                    // Проверяем, что сразу после функции (с учетом пробелов) идет '('
                     int nextIdx = i + 1;
                     while (nextIdx < input.length() && isspace(static_cast<unsigned char>(input[nextIdx]))) {
                         nextIdx++;
                     }
                     if (nextIdx >= input.length() || input[nextIdx] != '(') {
-                        throw std::invalid_argument("После функции ожидается '(': " + val);
+                        throw std::invalid_argument("РџРѕСЃР»Рµ С„СѓРЅРєС†РёРё РѕР¶РёРґР°РµС‚СЃСЏ '(': " + val);
                     }
                     stack.push_back(val);
                 }
                 else {
-                    // Сюда попадают только бинарные операторы: +, -, *, /, ^
+                    // РЎСЋРґР° РїРѕРїР°РґР°СЋС‚ С‚РѕР»СЊРєРѕ Р±РёРЅР°СЂРЅС‹Рµ РѕРїРµСЂР°С‚РѕСЂС‹: +, -, *, /, ^
                     if (isUnar) {
-                        // Поймает "* 2", "2 + * 3", "( * 2 )"
-                        throw std::invalid_argument("Неожиданный бинарный оператор: " + val);
+                        // РџРѕР№РјР°РµС‚ "* 2", "2 + * 3", "( * 2 )"
+                        throw std::invalid_argument("РќРµРѕР¶РёРґР°РЅРЅС‹Р№ Р±РёРЅР°СЂРЅС‹Р№ РѕРїРµСЂР°С‚РѕСЂ: " + val);
                     }
                     while (!stack.empty() && isPushesOut(val, stack.back())) {
                         output.push_back(stack.back());
@@ -202,13 +261,13 @@ public: std::vector<std::string> shuntingYard(std::string input) {
         }
 
         if (isUnar) {
-            // Поймает пустую строку, строку из пробелов и висячий оператор в конце ("2 +", "-")
-            throw std::invalid_argument("Неполное или пустое выражение");
+            // РџРѕР№РјР°РµС‚ РїСѓСЃС‚СѓСЋ СЃС‚СЂРѕРєСѓ, СЃС‚СЂРѕРєСѓ РёР· РїСЂРѕР±РµР»РѕРІ Рё РІРёСЃСЏС‡РёР№ РѕРїРµСЂР°С‚РѕСЂ РІ РєРѕРЅС†Рµ ("2 +", "-")
+            throw std::invalid_argument("РќРµРїРѕР»РЅРѕРµ РёР»Рё РїСѓСЃС‚РѕРµ РІС‹СЂР°Р¶РµРЅРёРµ");
         }
 
         while (!stack.empty()) {
             if (stack.back() == "(") {
-                throw std::invalid_argument("Присутствует незакрытая скобка");
+                throw std::invalid_argument("РџСЂРёСЃСѓС‚СЃС‚РІСѓРµС‚ РЅРµР·Р°РєСЂС‹С‚Р°СЏ СЃРєРѕР±РєР°");
             }
             output.push_back(stack.back());
             stack.pop_back();
@@ -251,6 +310,24 @@ public: std::function<double(double)> compileRPN(const std::vector<std::string>&
             }
             else if (token == "sqrt") {
                 code.push_back({ OpCode::SQRT });
+            }
+            else if (token == "sin") {
+                code.push_back({ OpCode::SIN });
+            }
+            else if (token == "cos") {
+                code.push_back({ OpCode::COS });
+            }
+            else if (token == "tg") {
+                code.push_back({ OpCode::TG });
+            }
+            else if (token == "ctg") {
+                code.push_back({ OpCode::CTG });
+            }
+            else if (token == "pi") {
+                code.push_back({ OpCode::PUSH_NUM, 3.14159265358979323846 });
+            }
+            else if (token == "e") {
+                code.push_back({ OpCode::PUSH_NUM, 2.71828182845904523536 });
             }
             else {
                 code.push_back({ OpCode::PUSH_NUM, std::stod(token) });
@@ -300,6 +377,18 @@ public: std::function<double(double)> compileRPN(const std::vector<std::string>&
                     break;
                 case OpCode::SQRT:
                     stack[sp - 1] = std::sqrt(stack[sp - 1]);
+                    break;
+                case OpCode::SIN:
+                    stack[sp - 1] = std::sin(stack[sp - 1]);
+                    break;
+                case OpCode::COS:
+                    stack[sp - 1] = std::cos(stack[sp - 1]);
+                    break;
+                case OpCode::TG:
+                    stack[sp - 1] = std::tan(stack[sp - 1]);
+                    break;
+                case OpCode::CTG:
+                    stack[sp - 1] = std::cos(stack[sp - 1]) / std::sin(stack[sp - 1]);
                     break;
                 }
             }

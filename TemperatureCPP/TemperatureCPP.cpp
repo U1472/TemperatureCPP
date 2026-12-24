@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include <climits>
 #include <cstdio>
@@ -13,6 +14,9 @@
 #include <string>
 #include <sstream>
 #include <unordered_map>
+#include <fstream>
+#include <iomanip>
+#include <limits>
 #include "parser.h"
 
 #define MAX_LOADSTRING 100
@@ -36,6 +40,8 @@
 #define IDC_RADIO_QUINT     1017
 #define IDC_LABEL_STEPS     1018
 #define IDC_LABEL_DELTAX    1019
+#define IDC_BTN_SAVE_META   1020
+#define IDC_BTN_SAVE_HIST   1021
 #define IDC_STATIC_BASE     1200
 
 #define DRAW_X 280
@@ -49,6 +55,7 @@ WCHAR szWindowClass[MAX_LOADSTRING];
 
 HWND hEditTStart, hEditTEnd, hEditLambda, hEditC, hEditN, hEditLength, hEditEpsilon, hEditTMax, hEditXCoord;
 HWND hBtnStart, hBtnDraw, hBtnDrawCoord;
+HWND hBtnSaveMeta, hBtnSaveHist;
 HWND hChkWatchTMax, hChkJacobi;
 HWND hRadioTriple, hRadioQuad, hRadioQuint;
 HWND hLabelSteps, hLabelDeltaX;
@@ -58,9 +65,8 @@ bool                     g_hasResult = false;
 int                      g_lastSteps = 0;
 int                      g_maxSnapshots = 1000;
 int                      whichDraw = -1;
-std::vector<
-    std::vector<double>> g_snapshots;
-std::vector<double>      g_snapshotTimes;
+std::vector<std::vector<double>> g_snapshots;
+std::vector<double> g_snapshotTimes;
 
 ATOM                MyRegisterClass(HINSTANCE);
 BOOL                InitInstance(HINSTANCE, int);
@@ -126,6 +132,18 @@ static std::string WStringToString(const std::wstring& wstr) {
     WideCharToMultiByte(CP_UTF8, 0,
         wstr.c_str(), (int)wstr.size(),
         &result[0], size_needed, nullptr, nullptr);
+    return result;
+}
+
+static std::wstring Utf8ToString(const std::string& str) {
+    if (str.empty()) return std::wstring();
+    int size_needed = MultiByteToWideChar(CP_UTF8, 0,
+        str.c_str(), (int)str.size(),
+        nullptr, 0);
+    std::wstring result(size_needed, 0);
+    MultiByteToWideChar(CP_UTF8, 0,
+        str.c_str(), (int)str.size(),
+        &result[0], size_needed);
     return result;
 }
 
@@ -263,6 +281,16 @@ static void CreateControls(HWND hWnd, HINSTANCE hInstance)
         WS_CHILD | WS_VISIBLE | SS_LEFT,
         75, y + 2, 200, 20, hWnd, (HMENU)IDC_LABEL_DELTAX, hInstance, nullptr);
 
+    // Кнопки сохранения результатов
+    y += 30;
+    hBtnSaveMeta = CreateWindowW(L"BUTTON", L"Сохранить метаданные",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        10, y, 240, 32, hWnd, (HMENU)IDC_BTN_SAVE_META, hInstance, nullptr);
+    y += 37;
+    hBtnSaveHist = CreateWindowW(L"BUTTON", L"Сохранить историю результата",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        10, y, 240, 32, hWnd, (HMENU)IDC_BTN_SAVE_HIST, hInstance, nullptr);
+
     // Радиокнопки по умолчанию
     SendMessage(hRadioTriple, BM_SETCHECK, BST_CHECKED, 0);
 }
@@ -273,7 +301,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 
     HWND hWnd = CreateWindowW(szWindowClass, szTitle,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, 0, 1020, 720,
+        CW_USEDEFAULT, 0, 1020, 760,
         nullptr, nullptr, hInstance, nullptr);
 
     if (!hWnd) return FALSE;
@@ -286,7 +314,30 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
     return TRUE;
 }
 
-// Парсер ещё не распознает тригонометрию, мат. константы и экспоненциальную запись. + не работает умножение без *
+static void RecordSnapshot(const std::vector<double>& state, int t,
+    int& snapshotStep, int& snapshotInterval)
+{
+    snapshotStep++;
+
+    if (g_snapshots.size() >= g_maxSnapshots) {
+        std::vector<std::vector<double>> kept;
+        std::vector<double> keptTimes;
+        for (size_t i = 1; i < g_snapshots.size(); i += 2) {
+            kept.push_back(std::move(g_snapshots[i]));
+            keptTimes.push_back(g_snapshotTimes[i]);
+        }
+        g_snapshots = std::move(kept);
+        g_snapshotTimes = std::move(keptTimes);
+        snapshotInterval *= 2;
+    }
+
+    if (snapshotStep == snapshotInterval) {
+        g_snapshots.push_back(state);
+        g_snapshotTimes.push_back(t);
+        snapshotStep = 0;
+    }
+}
+
 static void DoCalculation(HWND hWnd)
 {
     Parser parser;
@@ -306,8 +357,17 @@ static void DoCalculation(HWND hWnd)
         return;
     }
 
-    auto findC = parser.compileRPN(parser.shuntingYard(WStringToString(cStr)));
-    auto findLambda = parser.compileRPN(parser.shuntingYard(WStringToString(lambdaStr)));
+    std::function<double(double)> findC, findLambda;
+    try {
+        findC = parser.compileRPN(parser.shuntingYard(WStringToString(cStr)));
+        findLambda = parser.compileRPN(parser.shuntingYard(WStringToString(lambdaStr)));
+    }
+    catch (const std::exception& ex) {
+        // Ошибка парсинга не должна ронять приложение — показываем её в окне
+        std::wstring err = L"Некорректное выражение для c или lambda:\n" + Utf8ToString(ex.what());
+        MessageBoxW(hWnd, err.c_str(), L"Ошибка", MB_OK | MB_ICONERROR);
+        return;
+    }
 
     double deltaX = lenght / intervalCount;
     double deltaT = 0.0;
@@ -357,6 +417,8 @@ static void DoCalculation(HWND hWnd)
         }
 
         std::vector<double> next(intervalCount + 1);
+        int snapshotInterval = 1;
+        int snapshotStep = 0;
         while (fabs(pieces[intervalCount] - temperatureEnd) > accuracy && tMax >= t) {
             next[0] = pieces[0];
 
@@ -377,6 +439,8 @@ static void DoCalculation(HWND hWnd)
 
             pieces.swap(next);
             ++t;
+
+            RecordSnapshot(pieces, t, snapshotStep, snapshotInterval);
         }
     }
     else
@@ -465,43 +529,10 @@ static void DoCalculation(HWND hWnd)
                 prevIter.swap(curIter);
             }
 
-            snapshotStep++;
-
-            if (g_snapshots.size() >= g_maxSnapshots) {
-                // Вот тут надо объяснение
-                /*
-                Суть алгоритма:
-                Вначале сохраняем pieces на каждой итерации в g_snapshots
-                Ждём когда общий счёт дойдёт до предела g_maxSnapshots
-                Удаляем каждый второй элемент из g_snapshots
-                Теперь записываем каждый второй pieces
-                Ждём когда общий счёт дойдёт до предела g_maxSnapshots опять (В общем 200 итераций)
-                Удаляем каждый второй шаг из уже накопившихся (остаётся каждый четвертый из первых 200)
-                Теперь записываем каждый четвертый шаг
-                Ждём когда общий счёт дойдёт до предела g_maxSnapshots в третий раз (В сумме - 400 итераций)
-                ...
-                Таким образом, у нас всегда будет от 50 до 100 снапшотов,
-                которые находятся на одинаковом расстоянии друг от друга
-                */
-                std::vector<std::vector<double>> kept;
-                std::vector<double> keptTimes;
-                for (size_t i = 1; i < g_snapshots.size(); i += 2) {
-                    kept.push_back(std::move(g_snapshots[i]));
-                    keptTimes.push_back(g_snapshotTimes[i]);
-                }
-                g_snapshots = std::move(kept);
-                g_snapshotTimes = std::move(keptTimes);
-                snapshotInterval *= 2;
-            }
-
             pieces.swap(prevIter);
             ++t;
 
-            if (snapshotStep == snapshotInterval) {
-                g_snapshots.push_back(pieces);
-                g_snapshotTimes.push_back(t);
-                snapshotStep = 0;
-            }
+            RecordSnapshot(pieces, t, snapshotStep, snapshotInterval);
         }
     }
 
@@ -514,7 +545,6 @@ static void DoCalculation(HWND hWnd)
     swprintf_s(buf, L"%d", t);
     SetWindowTextW(hLabelSteps, buf);
 }
-
 
 static void TemperatureToRGB(double value, int& r, int& g, int& b)
 {
@@ -537,6 +567,146 @@ static void TemperatureToRGB(double value, int& r, int& g, int& b)
     r = (r < 0) ? 0 : (r > 255 ? 255 : r);
     g = (g < 0) ? 0 : (g > 255 ? 255 : g);
     b = (b < 0) ? 0 : (b > 255 ? 255 : b);
+}
+
+// Параметры прогона, перечитываемые из GUI в момент сохранения
+struct RunParams {
+    std::wstring cStr, lambdaStr;
+    double temperatureStart = 0.0, temperatureEnd = 0.0;
+    double lenght = 0.0, accuracy = 0.0, deltaT = 0.0, deltaX = 0.0;
+    int intervalCount = 0;
+};
+
+static bool ReadRunParams(HWND hWnd, RunParams& p) {
+    if (!GetString(hEditC, p.cStr) || !GetString(hEditLambda, p.lambdaStr) ||
+        !GetDbl(hEditTStart, p.temperatureStart) || !GetDbl(hEditTEnd, p.temperatureEnd) ||
+        !GetDbl(hEditLength, p.lenght) || !GetDbl(hEditEpsilon, p.accuracy) ||
+        !GetInt(hEditN, p.intervalCount) || p.intervalCount <= 1 || p.lenght <= 0.0) {
+        MessageBoxW(hWnd, L"Некорректные входные данные.", L"Ошибка",
+            MB_OK | MB_ICONERROR);
+        return false;
+    }
+
+    p.deltaX = p.lenght / p.intervalCount;
+    if (IsDlgButtonChecked(hWnd, IDC_RADIO_TRIPLE) == BST_CHECKED)      p.deltaT = 0.001;
+    else if (IsDlgButtonChecked(hWnd, IDC_RADIO_QUAD) == BST_CHECKED) p.deltaT = 0.0001;
+    else if (IsDlgButtonChecked(hWnd, IDC_RADIO_QUINT) == BST_CHECKED) p.deltaT = 0.00001;
+    else {
+        MessageBoxW(hWnd, L"Не выбрана точность по времени (deltaT).", L"Ошибка",
+            MB_OK | MB_ICONERROR);
+        return false;
+    }
+    return true;
+}
+
+// Первый свободный файл вида base0.csv, base1.csv, ... — нумерация с 0, без перезаписи
+static std::string FirstFreeFileName(const std::string& base) {
+    for (int i = 0; ; ++i) {
+        std::string name = base + std::to_string(i) + ".csv";
+        if (GetFileAttributesA(name.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            return name;
+        }
+    }
+}
+
+// Уведомление об успехе с полным путём к файлу
+static void ReportSaved(HWND hWnd, const std::string& fileName) {
+    std::wstring wname(fileName.begin(), fileName.end());   // имя только ASCII
+    wchar_t full[MAX_PATH] = {};
+    GetFullPathNameW(wname.c_str(), MAX_PATH, full, nullptr);
+    std::wstring msg = L"Сохранено:\n" + std::wstring(full);
+    MessageBoxW(hWnd, msg.c_str(), L"Готово", MB_OK | MB_ICONINFORMATION);
+}
+
+// Общая шапка метаданных для profile.csv и history.csv
+static void WriteRunHeader(std::ostream& out, const std::string& schemeName,
+    const RunParams& p, int t_lastStep)
+{
+    out << std::setprecision(std::numeric_limits<double>::max_digits10);
+    out << "# scheme=" << schemeName << '\n';
+    out << "# c_expr=" << WStringToString(p.cStr) << '\n';
+    out << "# lambda_expr=" << WStringToString(p.lambdaStr) << '\n';
+    out << "# T_start=" << p.temperatureStart << '\n';
+    out << "# T_end=" << p.temperatureEnd << '\n';
+    out << "# n=" << p.intervalCount << '\n';
+    out << "# length=" << p.lenght << '\n';
+    out << "# deltaT=" << p.deltaT << '\n';
+    out << "# deltaX=" << p.deltaX << '\n';
+    out << "# epsilon=" << p.accuracy << '\n';
+    out << "# steps=" << t_lastStep << '\n';
+    out << "# t_phys=" << (double)t_lastStep * p.deltaT << '\n';
+}
+
+// Сохраняет метаданные прогона и финальный профиль T(x) в profileN.csv
+static void SaveProfile(HWND hWnd, const std::string& schemeName, int t_lastStep) {
+    if (!g_hasResult || g_pieces.empty()) {
+        MessageBoxW(hWnd, L"Нет результатов расчёта — сначала нажмите «Старт».",
+            L"Ошибка", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    RunParams p;
+    if (!ReadRunParams(hWnd, p)) return;
+
+    std::string fileName = FirstFreeFileName("profile");
+    std::ofstream result(fileName);
+    if (!result.is_open()) {
+        std::wstring msg = L"Не удалось открыть файл для записи: " + Utf8ToString(fileName);
+        MessageBoxW(hWnd, msg.c_str(), L"Ошибка", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    WriteRunHeader(result, schemeName, p, t_lastStep);
+    result << "x,T\n";
+    for (size_t i = 0; i < g_pieces.size(); ++i) {
+        result << p.deltaX * i << ',' << g_pieces[i] << '\n';
+    }
+    result.close();
+
+    ReportSaved(hWnd, fileName);
+}
+
+// Сохраняет историю снапшотов T(x,t) в historyN.csv
+// (широкий формат: строка — момент времени, столбцы — узлы сетки)
+static void SaveHistory(HWND hWnd, const std::string& schemeName, int t_lastStep) {
+    if (g_snapshots.empty() || g_snapshotTimes.empty() ||
+        g_snapshots.size() != g_snapshotTimes.size()) {
+        MessageBoxW(hWnd, L"Нет истории расчёта для сохранения.",
+            L"Ошибка", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    RunParams p;
+    if (!ReadRunParams(hWnd, p)) return;
+
+    std::string fileName = FirstFreeFileName("history");
+    std::ofstream result(fileName);
+    if (!result.is_open()) {
+        std::wstring msg = L"Не удалось открыть файл для записи: " + Utf8ToString(fileName);
+        MessageBoxW(hWnd, msg.c_str(), L"Ошибка", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    WriteRunHeader(result, schemeName, p, t_lastStep);
+    result << "# snapshots=" << g_snapshots.size() << '\n';
+    result << "# time_units=steps\n";
+
+    result << "t";
+    for (size_t i = 0; i < g_snapshots[0].size(); ++i) {
+        result << ",x" << i;
+    }
+    result << '\n';
+
+    for (size_t s = 0; s < g_snapshots.size(); ++s) {
+        result << g_snapshotTimes[s];
+        for (double v : g_snapshots[s]) {
+            result << ',' << v;
+        }
+        result << '\n';
+    }
+    result.close();
+
+    ReportSaved(hWnd, fileName);
 }
 
 static void PaintBars(HWND hWnd, HDC hdc)
@@ -773,6 +943,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (wmId == IDC_BTN_DRAW_COORD && wmEvent == BN_CLICKED) {
             whichDraw = 2;
             InvalidateRect(hWnd, nullptr, TRUE);
+            return 0;
+        }
+
+        if (wmId == IDC_BTN_SAVE_META && wmEvent == BN_CLICKED) {
+            SaveProfile(hWnd,
+                IsDlgButtonChecked(hWnd, IDC_CHK_JACOBI) == BST_CHECKED ? "explicit" : "implicit",
+                g_lastSteps);
+            return 0;
+        }
+
+        if (wmId == IDC_BTN_SAVE_HIST && wmEvent == BN_CLICKED) {
+            SaveHistory(hWnd,
+                IsDlgButtonChecked(hWnd, IDC_CHK_JACOBI) == BST_CHECKED ? "explicit" : "implicit",
+                g_lastSteps);
             return 0;
         }
 
